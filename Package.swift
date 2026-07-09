@@ -25,7 +25,7 @@ let package = Package(
         .binaryTarget(
             name: "CSecp256k1",
             url: "https://github.com/reallyme/CSecp256k1/releases/download/0.1.0/CSecp256k1.xcframework.zip",
-            checksum: "b04d4a4c44e999b4277666c5d95bf08ae6e00120803bb087b900de47a688daca"
+            checksum: "bfe8cbeb8ffc7b2c7ee88392db2c0ee7f9bebc6f082fb6ec706e95d1ec006781"
         ),
     ]
 )
