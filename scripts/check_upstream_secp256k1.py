@@ -51,15 +51,48 @@ def run_git(args: list[str]) -> str:
 
 
 def current_tag() -> str:
-    return run_git(["-C", "vendor/secp256k1", "describe", "--tags", "--exact-match", "HEAD"])
+    pinned_commit = run_git(["-C", "vendor/secp256k1", "rev-parse", "HEAD"])
+    remote_tags = upstream_tags()
+    for tag, commit in remote_tags.items():
+        if commit == pinned_commit:
+            return tag
+
+    print(
+        f"error: pinned submodule commit is not an upstream release tag: {pinned_commit}",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+
+def upstream_tags() -> dict[str, str]:
+    output = run_git(["ls-remote", "--tags", "--refs", UPSTREAM_URL])
+    annotated_output = run_git(["ls-remote", "--tags", UPSTREAM_URL])
+    dereferenced: dict[str, str] = {}
+    for line in annotated_output.splitlines():
+        commit, ref = line.split(maxsplit=1)
+        if ref.endswith("^{}"):
+            tag = ref.rsplit("/", maxsplit=1)[-1][:-3]
+            dereferenced[tag] = commit
+
+    tags: dict[str, str] = {}
+    for line in output.splitlines():
+        commit, ref = line.split(maxsplit=1)
+        tag = ref.rsplit("/", maxsplit=1)[-1]
+        version = Version.parse(tag)
+        if version is not None:
+            tags[tag] = dereferenced.get(tag, commit)
+
+    if not tags:
+        print("error: no upstream semver tags found", file=sys.stderr)
+        raise SystemExit(1)
+
+    return tags
 
 
 def latest_upstream_tag() -> str:
-    output = run_git(["ls-remote", "--tags", "--refs", UPSTREAM_URL])
     versions: list[Version] = []
-    for line in output.splitlines():
-        ref = line.rsplit("/", maxsplit=1)[-1]
-        version = Version.parse(ref)
+    for tag in upstream_tags():
+        version = Version.parse(tag)
         if version is not None:
             versions.append(version)
 
