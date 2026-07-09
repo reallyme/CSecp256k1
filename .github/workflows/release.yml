@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: Copyright © 2026 ReallyMe LLC. All rights reserved
+#
+# SPDX-License-Identifier: Apache-2.0
+
+# CI-authoritative release flow.
+#
+# The zip checksum depends on the exact bytes CI produces (zip timestamps,
+# SDK, toolchain), so a locally computed checksum can never be trusted to
+# match a CI rebuild. Instead of verifying a pre-committed checksum, this
+# workflow IS the source of truth:
+#
+#   1. Build the XCFramework on a pinned runner + pinned Xcode.
+#   2. Compute the SwiftPM checksum of the zip it just built.
+#   3. Patch Package.swift with the release URL + that checksum.
+#   4. Commit to main with CSECP256K1_RELEASE_TOKEN and create the release tag there.
+#   5. Attest build provenance for the zip.
+#   6. Publish the GitHub Release with the zip + checksum + build info.
+#
+# The tag therefore always points at a Package.swift whose checksum matches
+# the asset attached to that same tag's release. Releases are cut ONLY by
+# running this workflow (Actions → Release → Run workflow); do not push
+# release tags by hand.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, for example 0.1.0 (no v prefix)"
+        required: true
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+env:
+  # Bumping the runner image or Xcode version changes the shipped binary;
+  # treat changes here as release-noteworthy.
+  XCODE_VERSION: "26.3"
+
+jobs:
+  release:
+    name: Build, tag, and publish XCFramework
+    runs-on: macos-15
+
+    steps:
+      - name: Validate version input
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "error: version must be MAJOR.MINOR.PATCH (got: ${VERSION})" >&2
+            exit 1
+          fi
+
+      - name: Validate release token
+        env:
+          CSECP256K1_RELEASE_TOKEN: ${{ secrets.CSECP256K1_RELEASE_TOKEN }}
+        run: |
+          if [[ -z "${CSECP256K1_RELEASE_TOKEN}" ]]; then
+            echo "error: missing CSECP256K1_RELEASE_TOKEN secret with contents:write permission" >&2
+            exit 1
+          fi
+
+      - name: Check out package
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: recursive
+          token: ${{ secrets.CSECP256K1_RELEASE_TOKEN }}
+
+      - name: Refuse to overwrite an existing tag
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          if git rev-parse -q --verify "refs/tags/${VERSION}" >/dev/null; then
+            echo "error: tag ${VERSION} already exists" >&2
+            exit 1
+          fi
+
+      - name: Select pinned Xcode
+        run: |
+          XCODE_APP="/Applications/Xcode_${XCODE_VERSION}.app"
+          if [[ ! -d "${XCODE_APP}" ]]; then
+            echo "error: ${XCODE_APP} not on this runner image. Available:" >&2
+            ls -d /Applications/Xcode*.app >&2
+            exit 1
+          fi
+          sudo xcode-select -s "${XCODE_APP}"
+          xcodebuild -version
+          swift --version
+
+      - name: Build CSecp256k1
+        run: scripts/build_xcframework.sh
+
+      - name: Verify slices and Clang module
+        run: |
+          lipo -info out/CSecp256k1.xcframework/ios-arm64/libsecp256k1.a
+          lipo -info out/CSecp256k1.xcframework/ios-arm64_x86_64-simulator/libsecp256k1.a
+          lipo -info out/CSecp256k1.xcframework/macos-arm64_x86_64/libsecp256k1.a
+          for slice in out/CSecp256k1.xcframework/*/; do
+            test -f "${slice}Modules/module.modulemap"
+            test -f "${slice}Headers/module.modulemap"
+          done
+
+      - name: Patch Package.swift with release URL and checksum
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          CHECKSUM="$(cat out/CSecp256k1.xcframework.checksum)"
+          python3 scripts/update_release_manifest.py \
+            --version "${VERSION}" \
+            --checksum "${CHECKSUM}" \
+            --repository "${{ github.repository }}"
+          git diff Package.swift
+
+      - name: Commit manifest, create tag, push
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Package.swift
+          if ! git diff --cached --quiet; then
+            git commit -m "Release ${VERSION}: pin binary target checksum"
+          fi
+          git tag -a "${VERSION}" -m "CSecp256k1 ${VERSION}"
+          git push origin HEAD:main "refs/tags/${VERSION}"
+
+      - name: Record build info
+        run: |
+          {
+            echo "version: ${{ github.event.inputs.version }}"
+            echo "runner: macos-15"
+            echo "xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "macos: $(sw_vers -productVersion)"
+            echo "secp256k1: $(git -C vendor/secp256k1 describe --tags) ($(git -C vendor/secp256k1 rev-parse HEAD))"
+            echo "checksum: $(cat out/CSecp256k1.xcframework.checksum)"
+            echo "workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } | tee out/build-info.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: out/CSecp256k1.xcframework.zip
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          token: ${{ secrets.CSECP256K1_RELEASE_TOKEN }}
+          tag_name: ${{ github.event.inputs.version }}
+          files: |
+            out/CSecp256k1.xcframework.zip
+            out/CSecp256k1.xcframework.checksum
+            out/build-info.txt

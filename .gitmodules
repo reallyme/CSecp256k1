@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright © 2026 ReallyMe LLC. All rights reserved
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[submodule "vendor/secp256k1"]
+	path = vendor/secp256k1
+	url = https://github.com/bitcoin-core/secp256k1.git
