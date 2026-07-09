@@ -1,0 +1,20 @@
+SPDX-FileCopyrightText: Copyright © 2026 ReallyMe Technologies Limited. All rights reserved
+
+SPDX-License-Identifier: Apache-2.0
+
+CSecp256k1
+Copyright 2026 ReallyMe Technologies Limited.
+
+This package contains ReallyMe Swift Package Manager packaging, build scripts,
+and release automation for distributing Bitcoin Core libsecp256k1 as an Apple
+XCFramework. That ReallyMe-authored wrapper code is licensed under the Apache
+License, Version 2.0.
+
+The packaged C library is Bitcoin Core libsecp256k1:
+
+  Repository: https://github.com/bitcoin-core/secp256k1
+  Pinned ref: v0.7.1
+  License: MIT
+  Copyright: Copyright (c) 2013 Pieter Wuille and contributors
+
+The MIT license text for libsecp256k1 is included in vendor/secp256k1/COPYING.

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: Copyright © 2026 ReallyMe Technologies Limited. All rights reserved
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: Upstream Watch
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 14 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check pinned libsecp256k1 tag
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out package
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+
+      - name: Compare pinned tag with upstream
+        run: python3 scripts/check_upstream_secp256k1.py
